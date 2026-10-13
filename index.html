@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<!-- R4 Pay — casca PWA (versão da casca: 1)
+     Esta página só "embrulha" o app do Apps Script para ele poder ser
+     instalado com ícone próprio. O app em si continua no link /exec.
+     Se um dia o link /exec mudar, troque SÓ a linha APP_URL abaixo. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>R4 Pay</title>
+<meta name="description" content="R4 Pay — pedidos de pagamento da empresa">
+<meta name="theme-color" content="#1f4e79">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="R4 Pay">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+  html,body{margin:0;height:100%;background:#1f4e79;overflow:hidden;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif}
+  /* faixa no topo do iPhone/Android (área da hora/bateria) fica azul */
+  #topo{height:env(safe-area-inset-top,0px);background:#1f4e79}
+  #app{position:fixed;left:0;right:0;bottom:0;top:env(safe-area-inset-top,0px);width:100%;height:calc(100% - env(safe-area-inset-top,0px));border:0;background:#f4f6fb}
+  #tela{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#1f4e79;color:#fff;text-align:center;padding:24px;z-index:5;transition:opacity .3s}
+  #tela img{width:96px;height:96px;border-radius:22px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+  #tela .msg{font-size:15px;opacity:.9}
+  #tela .spin{width:28px;height:28px;border:3px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:g .8s linear infinite}
+  @keyframes g{to{transform:rotate(360deg)}}
+  #tela .extra{display:none;font-size:13px;opacity:.9;max-width:300px;line-height:1.5}
+  #tela a,#tela button{display:inline-block;margin-top:8px;background:#fff;color:#1f4e79;border:0;border-radius:9px;padding:10px 16px;font-size:14px;font-weight:700;text-decoration:none;cursor:pointer;font-family:inherit}
+  #tela.sumir{opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="topo"></div>
+<div id="tela">
+  <img src="icon-192.png" alt="R4 Pay">
+  <div class="spin" id="spin"></div>
+  <div class="msg" id="msg">Abrindo o R4 Pay…</div>
+  <div class="extra" id="extra">
+    <span id="dica">Está demorando? Verifique a internet.</span><br>
+    <button type="button" onclick="recarregar()">🔄 Tentar de novo</button><br>
+    <a id="direto" href="#" target="_blank" rel="noopener">Abrir no navegador</a>
+  </div>
+</div>
+<iframe id="app" title="R4 Pay" allow="clipboard-read; clipboard-write; camera"></iframe>
+
+<script>
+  /* ====== ÚNICA LINHA PARA TROCAR SE O LINK DO APP MUDAR ====== */
+  var APP_URL = 'https://script.google.com/macros/s/AKfycbxAH4XbkC0gZNYITfrITWUAL--0Im-lc_YsHpCO8UqbBNE10N0ZJYHYMeJM3myqn7GF/exec';
+  /* ============================================================ */
+
+  var frame = document.getElementById('app'), tela = document.getElementById('tela');
+  var timerLento = null;
+  document.getElementById('direto').href = APP_URL;
+
+  function mostrarTela(texto, comExtra, girando){
+    document.getElementById('msg').textContent = texto;
+    document.getElementById('dica').style.display = (comExtra && girando) ? 'inline' : 'none';
+    document.getElementById('extra').style.display = comExtra ? 'block' : 'none';
+    document.getElementById('spin').style.display = girando ? 'block' : 'none';
+    tela.classList.remove('sumir');
+  }
+  function carregar(){
+    if (!navigator.onLine) { mostrarTela('Sem internet. O R4 Pay precisa de conexão.', true, false); return; }
+    mostrarTela('Abrindo o R4 Pay…', false, true);
+    clearTimeout(timerLento);
+    timerLento = setTimeout(function(){ mostrarTela('Ainda carregando…', true, true); }, 15000);
+    frame.src = APP_URL;
+  }
+  function recarregar(){ frame.src = 'about:blank'; setTimeout(carregar, 50); }
+  frame.addEventListener('load', function(){
+    if (frame.src === 'about:blank' || !frame.src) return;
+    clearTimeout(timerLento);
+    tela.classList.add('sumir');
+  });
+  window.addEventListener('offline', function(){ mostrarTela('Sem internet. O R4 Pay precisa de conexão.', true, false); });
+  window.addEventListener('online', function(){ recarregar(); });
+
+  /* Ao voltar para o app depois de muito tempo (ex.: deixou aberto de um dia
+     para o outro), recarrega para trazer a versão mais nova. */
+  var saiuEm = 0;
+  document.addEventListener('visibilitychange', function(){
+    if (document.hidden) { saiuEm = Date.now(); return; }
+    if (saiuEm && Date.now() - saiuEm > 6*3600*1000) recarregar();
+  });
+
+  /* Service worker: necessário para o navegador oferecer "Instalar" */
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
+  }
+  carregar();
+</script>
+</body>
+</html>

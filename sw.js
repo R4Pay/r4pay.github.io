@@ -3,7 +3,7 @@
    rápido. Os DADOS do app (pedidos, anexos, login) NUNCA passam por aqui:
    vêm sempre direto do Google, ao vivo.
    Para forçar todo mundo a pegar uma casca nova, troque o número abaixo. */
-var VERSAO = 'r4pay-casca-v1';
+var VERSAO = 'r4pay-casca-v2';
 var ARQUIVOS = ['./', 'index.html', 'manifest.json', 'favicon.png', 'apple-touch-icon.png',
                 'icon-192.png', 'icon-512.png', 'icon-maskable-192.png', 'icon-maskable-512.png'];
 

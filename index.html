@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<!-- R4 Pay — casca PWA (versão da casca: 1)
+<!-- R4 Pay — casca PWA (versão da casca: 2)
      Esta página só "embrulha" o app do Apps Script para ele poder ser
      instalado com ícone próprio. O app em si continua no link /exec.
      Se um dia o link /exec mudar, troque SÓ a linha APP_URL abaixo. -->
@@ -51,8 +51,26 @@
   var APP_URL = 'https://script.google.com/macros/s/AKfycbxAH4XbkC0gZNYITfrITWUAL--0Im-lc_YsHpCO8UqbBNE10N0ZJYHYMeJM3myqn7GF/exec';
   /* ============================================================ */
 
-  var frame = document.getElementById('app'), tela = document.getElementById('tela');
-  var timerLento = null;
+  /* Casca v2 — conversa com o R4 Pay (a partir da v28 do app):
+     - o app avisa "ok" quando abre. Se não avisar em 12 s (erro do Google em
+       celular com várias contas), a casca reabre o app em modo "sem conta"
+       (igual aba anônima) e lembra disso neste aparelho;
+     - nesse modo o navegador esquece o login ao fechar, então a casca guarda
+       a sessão e devolve ao app quando ele pede. */
+  var ORIGEM_APP = /(^|\.)googleusercontent\.com$|^script\.google\.com$/;
+  var LS_MODO = 'r4pay_modo', LS_TOKEN = 'r4pay_token';
+  var ESPERA_OK = 12000;
+  var SUPORTA_SEMCONTA = ('credentialless' in HTMLIFrameElement.prototype);
+
+  function ls(k, v){
+    try {
+      if (v === undefined) return localStorage.getItem(k) || '';
+      if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v);
+    } catch(e){ return ''; }
+  }
+  var modo = (SUPORTA_SEMCONTA && ls(LS_MODO) === 'semconta') ? 'semconta' : 'normal';
+  var tela = document.getElementById('tela');
+  var timerLento = null, timerOk = null, appOk = false;
   document.getElementById('direto').href = APP_URL;
 
   function mostrarTela(texto, comExtra, girando){
@@ -62,19 +80,52 @@
     document.getElementById('spin').style.display = girando ? 'block' : 'none';
     tela.classList.remove('sumir');
   }
-  function carregar(){
-    if (!navigator.onLine) { mostrarTela('Sem internet. O R4 Pay precisa de conexão.', true, false); return; }
-    mostrarTela('Abrindo o R4 Pay…', false, true);
-    clearTimeout(timerLento);
-    timerLento = setTimeout(function(){ mostrarTela('Ainda carregando…', true, true); }, 15000);
-    frame.src = APP_URL;
+  function esconderTela(){ clearTimeout(timerLento); tela.classList.add('sumir'); }
+
+  /* cria o quadro de novo a cada abertura (o modo "sem conta" só vale num quadro novo) */
+  function novoQuadro(){
+    var velho = document.getElementById('app');
+    var f = document.createElement('iframe');
+    f.id = 'app'; f.title = 'R4 Pay';
+    f.setAttribute('allow', 'clipboard-read; clipboard-write; camera');
+    if (modo === 'semconta') { f.setAttribute('credentialless', ''); try { f.credentialless = true; } catch(e){} }
+    velho.parentNode.replaceChild(f, velho);
+    return f;
   }
-  function recarregar(){ frame.src = 'about:blank'; setTimeout(carregar, 50); }
-  frame.addEventListener('load', function(){
-    if (frame.src === 'about:blank' || !frame.src) return;
-    clearTimeout(timerLento);
-    tela.classList.add('sumir');
+  function carregar(){
+    clearTimeout(timerLento); clearTimeout(timerOk);
+    if (!navigator.onLine) { mostrarTela('Sem internet. O R4 Pay precisa de conexão.', true, false); return; }
+    appOk = false;
+    mostrarTela('Abrindo o R4 Pay…', false, true);
+    timerLento = setTimeout(function(){ if (!appOk) mostrarTela('Ainda carregando…', true, true); }, 20000);
+    novoQuadro().src = APP_URL;
+    timerOk = setTimeout(semResposta, ESPERA_OK);
+  }
+  function recarregar(){ carregar(); }
+  function semResposta(){
+    if (appOk) return;
+    if (modo === 'normal' && SUPORTA_SEMCONTA) { modo = 'semconta'; carregar(); return; }   // tenta como aba anônima
+    if (modo === 'semconta') { ls(LS_MODO, null); modo = 'normal'; }   // não deu certo: não fixa o modo
+    esconderTela();   // mostra o que veio (app antigo sem aviso, ou a mensagem de erro)
+  }
+
+  window.addEventListener('message', function(e){
+    var host = ''; try { host = new URL(e.origin).hostname; } catch(x){}
+    if (!ORIGEM_APP.test(host) || !e.data || typeof e.data !== 'object') return;
+    var d = e.data;
+    if (d.r4pay === 'ok') {
+      appOk = true; clearTimeout(timerOk);
+      if (modo === 'semconta') ls(LS_MODO, 'semconta');   // este aparelho precisa do modo "sem conta"
+      esconderTela();
+    } else if (d.r4pay === 'salvarToken' && d.token) {
+      ls(LS_TOKEN, String(d.token).substring(0, 200));
+    } else if (d.r4pay === 'apagarToken') {
+      ls(LS_TOKEN, null);
+    } else if (d.r4pay === 'pedirToken' && e.source) {
+      e.source.postMessage({ r4pay:'token', token: ls(LS_TOKEN) }, e.origin);
+    }
   });
+
   window.addEventListener('offline', function(){ mostrarTela('Sem internet. O R4 Pay precisa de conexão.', true, false); });
   window.addEventListener('online', function(){ recarregar(); });
 

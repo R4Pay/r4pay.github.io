@@ -2,10 +2,11 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<!-- R4 Pay — casca PWA (versão da casca: 2)
+<!-- R4 Pay — casca PWA (versão da casca: 3)
      Esta página só "embrulha" o app do Apps Script para ele poder ser
      instalado com ícone próprio. O app em si continua no link /exec.
-     Se um dia o link /exec mudar, troque SÓ a linha APP_URL abaixo. -->
+     Se um dia o link /exec mudar, troque SÓ a linha APP_URL abaixo.
+     v3: ALERTAS (notificação push). FIREBASE_CONFIG e VAPID_KEY preenchidos em 11/12/2026 (projeto r4-pay-11931). -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>R4 Pay</title>
 <meta name="description" content="R4 Pay — pedidos de pagamento da empresa">
@@ -30,6 +31,17 @@
   #tela .extra{display:none;font-size:13px;opacity:.9;max-width:300px;line-height:1.5}
   #tela a,#tela button{display:inline-block;margin-top:8px;background:#fff;color:#1f4e79;border:0;border-radius:9px;padding:10px 16px;font-size:14px;font-weight:700;text-decoration:none;cursor:pointer;font-family:inherit}
   #tela.sumir{opacity:0;pointer-events:none}
+  /* v3: convite para ativar os alertas (fica POR CIMA do app; o toque precisa ser aqui) */
+  #convite{position:fixed;inset:0;display:none;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.45);z-index:20;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+  #convite .cx{background:#fff;border-radius:18px;max-width:420px;width:100%;padding:20px;box-shadow:0 12px 40px rgba(0,0,0,.3);color:#222;text-align:center}
+  #convite img{width:56px;height:56px;border-radius:14px}
+  #convite h3{margin:10px 0 6px;color:#1f4e79;font-size:18px}
+  #convite p{margin:0 0 14px;font-size:14px;line-height:1.5;color:#444}
+  #convite ol{text-align:left;margin:0 0 14px 20px;padding:0;font-size:14px;line-height:1.7;color:#333}
+  #convite button{display:block;width:100%;border:0;border-radius:10px;padding:13px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;margin-top:8px}
+  #convite .sim{background:#27ae60;color:#fff}
+  #convite .nao{background:#eef2f8;color:#555}
+  #convite .cvmsg{font-size:13px;margin-top:10px;min-height:16px;color:#1f4e79}
 </style>
 </head>
 <body>
@@ -45,10 +57,28 @@
   </div>
 </div>
 <iframe id="app" title="R4 Pay" allow="clipboard-read; clipboard-write; camera"></iframe>
+<div id="convite"><div class="cx" id="convite-cx"></div></div>
 
 <script>
   /* ====== ÚNICA LINHA PARA TROCAR SE O LINK DO APP MUDAR ====== */
   var APP_URL = 'https://script.google.com/macros/s/AKfycbxAH4XbkC0gZNYITfrITWUAL--0Im-lc_YsHpCO8UqbBNE10N0ZJYHYMeJM3myqn7GF/exec';
+  /* ============================================================ */
+
+  /* ====== v3: ALERTAS — DADOS DO FIREBASE (projeto r4-pay-11931) ======
+     (Firebase → ⚙️ Configurações do projeto → Geral → Seus apps → Configuração)
+     Estes dados NÃO são secretos (todo site com Firebase mostra). Secreto é só
+     o arquivo .json da conta de serviço, que fica na planilha.             */
+  var FIREBASE_CONFIG = {
+    apiKey: "AIzaSyALyGAAoiAVN58nuwjDBzNqYuL_GXB0Ogc",
+    authDomain: "r4-pay-11931.firebaseapp.com",
+    projectId: "r4-pay-11931",
+    storageBucket: "r4-pay-11931.firebasestorage.app",
+    messagingSenderId: "726820956806",
+    appId: "1:726820956806:web:0d4101a88cf7d2caf7bf07"
+  };
+  /* (Firebase → ⚙️ Configurações do projeto → Cloud Messaging →
+      Certificados push da Web → Par de chaves. Começa com "B")           */
+  var VAPID_KEY = "BFevyb8zHJDAOkEJi00hbcpuaswwvbKjBfH9uX_6epWi6dFkRcYLIqOLs_jUchrnmbu8_ZTnhuUB1xTUQKV4LEc";
   /* ============================================================ */
 
   /* Casca v2 — conversa com o R4 Pay (a partir da v28 do app):
@@ -113,6 +143,7 @@
     var host = ''; try { host = new URL(e.origin).hostname; } catch(x){}
     if (!ORIGEM_APP.test(host) || !e.data || typeof e.data !== 'object') return;
     var d = e.data;
+    if (e.source) { appWin = e.source; appOrigem = e.origin; }   // v3: para responder ao app
     if (d.r4pay === 'ok') {
       appOk = true; clearTimeout(timerOk);
       if (modo === 'semconta') ls(LS_MODO, 'semconta');   // este aparelho precisa do modo "sem conta"
@@ -123,6 +154,12 @@
       ls(LS_TOKEN, null);
     } else if (d.r4pay === 'pedirToken' && e.source) {
       e.source.postMessage({ r4pay:'token', token: ls(LS_TOKEN) }, e.origin);
+    } else if (d.r4pay === 'logado') {          // v3
+      aoEntrar();
+    } else if (d.r4pay === 'pushEstado') {      // v3
+      enviarApp({ r4pay:'pushEstado', estado: estadoPush() });
+    } else if (d.r4pay === 'ativarPush') {      // v3
+      mostrarConvite(true);
     }
   });
 
@@ -134,13 +171,148 @@
   var saiuEm = 0;
   document.addEventListener('visibilitychange', function(){
     if (document.hidden) { saiuEm = Date.now(); return; }
+    limparAvisos();   // v3
     if (saiuEm && Date.now() - saiuEm > 6*3600*1000) recarregar();
   });
 
-  /* Service worker: necessário para o navegador oferecer "Instalar" */
+  /* Service worker: necessário para o navegador oferecer "Instalar" (e, na v3, para os alertas) */
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
   }
+
+  /* =====================================================================
+     v3: ALERTAS (NOTIFICAÇÃO PUSH) — Firebase Cloud Messaging (Google)
+     - O app (Apps Script) roda num quadro de outro endereço e não pode
+       pedir permissão de notificação; por isso a casca pede.
+     - iPhone: só com o app na Tela de Início (iOS 16.4+), e a permissão
+       só pode ser pedida num toque da pessoa (botão do convite abaixo).
+     - O endereço de push do aparelho vai para o app, que registra no
+       servidor (Code.gs v35). O servidor manda o alerta; o sw.js mostra.
+     ===================================================================== */
+  var appWin = null, appOrigem = '';
+  var LS_PUSH = 'r4pay_push', LS_CONVITE = 'r4pay_convite_ate';
+  var FB_VERSAO = '10.12.2';
+  function enviarApp(msg){ try { if (appWin) appWin.postMessage(msg, appOrigem); } catch(e){} }
+  function configurado(){ return !!(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId && FIREBASE_CONFIG.messagingSenderId && VAPID_KEY); }
+  function ehIOS(){ return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+  function instalado(){ try { return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch(e){ return false; } }
+  function suportado(){ return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window); }
+  function estadoPush(){
+    if (!configurado()) return 'naoConfigurado';
+    if (ehIOS() && !instalado()) return 'precisaInstalar';
+    if (!suportado()) return 'naoSuportado';
+    if (Notification.permission === 'granted') return 'ativo';
+    if (Notification.permission === 'denied') return 'negado';
+    return 'padrao';
+  }
+  function aparelho(){
+    var u = navigator.userAgent;
+    if (/iPhone/.test(u)) return 'iPhone';
+    if (/iPad/.test(u) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'iPad';
+    if (/Android/.test(u)) return 'Android';
+    if (/Windows/.test(u)) return 'Computador (Windows)';
+    if (/Mac/.test(u)) return 'Computador (Mac)';
+    return 'Computador';
+  }
+  var _fbCarregando = null;
+  function carregarFirebase(cb){
+    if (window.firebase && firebase.messaging) return cb('');
+    if (_fbCarregando) { _fbCarregando.push(cb); return; }
+    _fbCarregando = [cb];
+    function fim(err){ var l = _fbCarregando; _fbCarregando = null; l.forEach(function(f){ f(err); }); }
+    function script(src, depois){
+      var s = document.createElement('script'); s.src = src; s.async = true;
+      s.onload = depois; s.onerror = function(){ fim('não foi possível carregar o Firebase (internet?)'); };
+      document.head.appendChild(s);
+    }
+    var base = 'https://www.gstatic.com/firebasejs/' + FB_VERSAO + '/';
+    script(base + 'firebase-app-compat.js', function(){ script(base + 'firebase-messaging-compat.js', function(){ fim(''); }); });
+  }
+  /* Gera (ou renova) o endereço de push deste aparelho e manda para o app */
+  function obterToken(cb){
+    cb = cb || function(){};
+    carregarFirebase(function(err){
+      if (err) return cb(false, err);
+      try {
+        if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+        var m = firebase.messaging();
+        navigator.serviceWorker.register('sw.js')
+          .then(function(){ return navigator.serviceWorker.ready; })
+          .then(function(reg){ return m.getToken({ vapidKey: VAPID_KEY, serviceWorkerRegistration: reg }); })
+          .then(function(tk){
+            if (!tk) return cb(false, 'o aparelho não gerou o endereço de alertas');
+            ls(LS_PUSH, tk);
+            enviarApp({ r4pay:'pushToken', token: tk, aparelho: aparelho() });
+            cb(true);
+          })
+          .catch(function(e){ cb(false, String((e && e.message) || e).substring(0, 160)); });
+      } catch(e){ cb(false, String((e && e.message) || e).substring(0, 160)); }
+    });
+  }
+  /* O app avisou que alguém entrou */
+  function aoEntrar(){
+    var est = estadoPush();
+    if (est === 'ativo') { obterToken(); return; }               // já permitido: só (re)registra
+    if (est === 'padrao' || est === 'precisaInstalar') mostrarConvite(false);
+  }
+  /* Convite por cima do app. forcar = a pessoa pediu (botão 🔔 do app) */
+  function mostrarConvite(forcar){
+    var est = estadoPush();
+    if (!forcar && Number(ls(LS_CONVITE) || 0) > Date.now()) return;   // tocou "Agora não" há pouco
+    var cx = document.getElementById('convite-cx'), html = '';
+    if (est === 'padrao') {
+      html = '<img src="icon-192.png" alt=""><h3>Receber alertas do R4 Pay?</h3>' +
+        '<p>Avisamos neste aparelho quando houver novidade para você — por exemplo, <b>novo pedido na fila</b> — mesmo com o app fechado.</p>' +
+        '<button type="button" class="sim" id="cv-sim">🔔 Ativar alertas</button>' +
+        '<button type="button" class="nao" id="cv-nao">Agora não</button><div class="cvmsg" id="cv-msg"></div>';
+    } else if (est === 'precisaInstalar') {
+      html = '<img src="icon-192.png" alt=""><h3>Alertas no iPhone</h3>' +
+        '<p>Para receber alertas, instale o R4 Pay na Tela de Início:</p>' +
+        '<ol><li>Aqui no <b>Safari</b>, toque em <b>Compartilhar</b> (quadrado com a seta ↑)</li><li><b>Adicionar à Tela de Início</b> → <b>Adicionar</b></li>' +
+        '<li>Abra o R4 Pay pelo <b>ícone novo</b> e ative os alertas</li></ol>' +
+        '<button type="button" class="nao" id="cv-nao">Entendi</button>';
+    } else if (forcar && est === 'ativo') {
+      obterToken(); return;
+    } else { return; }
+    cx.innerHTML = html;
+    document.getElementById('convite').style.display = 'flex';
+    var sim = document.getElementById('cv-sim'), nao = document.getElementById('cv-nao');
+    if (sim) sim.onclick = ativar;
+    if (nao) nao.onclick = function(){ ls(LS_CONVITE, String(Date.now() + 7*24*3600*1000)); fecharConvite(); };
+  }
+  function fecharConvite(){ document.getElementById('convite').style.display = 'none'; }
+  function cvMsg(t){ var m = document.getElementById('cv-msg'); if (m) m.textContent = t; }
+  /* Toque em "Ativar": pede a permissão NA HORA do toque (exigência do iPhone) */
+  function ativar(){
+    var sim = document.getElementById('cv-sim'); if (sim) sim.disabled = true;
+    function seguir(r){
+      r = r || Notification.permission;
+      if (r !== 'granted') {
+        cvMsg(r === 'denied' ? 'Alertas bloqueados. Dá para liberar depois nos ajustes do aparelho.' : 'Alertas não ativados.');
+        setTimeout(fecharConvite, 2500); return;
+      }
+      cvMsg('Ativando…');
+      obterToken(function(ok, err){
+        if (ok) { cvMsg('✅ Alertas ativados neste aparelho!'); setTimeout(fecharConvite, 1500); }
+        else { cvMsg('Não foi possível ativar: ' + err); if (sim) sim.disabled = false; }
+      });
+    }
+    try {
+      var p = Notification.requestPermission(function(r){ if (!p || !p.then) seguir(r); });
+      if (p && p.then) p.then(seguir, function(){ seguir('default'); });
+    } catch(e){ cvMsg('Este navegador não aceita alertas.'); }
+  }
+  /* Ao abrir o app: apaga o número do ícone e os alertas já vistos */
+  function limparAvisos(){
+    try { if (navigator.clearAppBadge) navigator.clearAppBadge().catch(function(){}); } catch(e){}
+    try {
+      if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistration)
+        navigator.serviceWorker.getRegistration().then(function(reg){
+          if (reg && reg.getNotifications) reg.getNotifications().then(function(l){ l.forEach(function(n){ n.close(); }); });
+        }).catch(function(){});
+    } catch(e){}
+  }
+  limparAvisos();
   carregar();
 </script>
 </body>
